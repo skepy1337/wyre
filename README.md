@@ -85,6 +85,7 @@ sudo systemctl enable --now wyre-daemon
 ### Building Flatpak
 
 Install flatpak-builder beforehand
+
 aiohttp and tomlkit are needed python modules if you want to run `update-sources.sh`
 ```sh
 flatpak install flathub org.kde.Sdk//6.11 org.freedesktop.Sdk.Extension.rust-stable//25.08

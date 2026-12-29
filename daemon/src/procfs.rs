@@ -77,9 +77,12 @@ pub fn tcp_connections() -> Vec<TcpConnection> {
         let table = fs::read_to_string(path).unwrap_or_default();
         for line in table.lines().skip(1) {
             if let Some(mut connection) = parse_tcp_line(line, family, &owners) {
-                connection.uid = *uids
-                    .entry(connection.pid)
-                    .or_insert_with(|| uid(connection.pid).unwrap_or(0));
+                let pid = connection.pid;
+                match *uids.entry(pid).or_insert_with(|| uid(pid)) {
+                    Some(uid) => connection.uid = uid,
+                    // exited, so the owner isn't known
+                    None => connection.pid = 0,
+                }
                 connections.push(connection);
             }
         }

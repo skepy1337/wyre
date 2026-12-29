@@ -57,6 +57,12 @@ pub fn tcp_connect(ctx: ProbeContext) -> u32 {
     0
 }
 
+#[kretprobe]
+pub fn tcp_accept_exit(ctx: RetProbeContext) -> u32 {
+    let _ = ctx.ret().and_then(record_accepted_socket);
+    0
+}
+
 #[kprobe]
 pub fn tcp_sendmsg_enter(ctx: ProbeContext) -> u32 {
     if let Some(key) = ctx.arg(0).and_then(record_tcp_socket) {
@@ -102,6 +108,16 @@ fn record_tcp_socket(sk: *const u8) -> Option<FlowKey> {
     Some(key)
 }
 
+/// the kernel opens incoming connections by itself, so they have no owner until now
+#[inline(always)]
+fn record_accepted_socket(sk: *const u8) -> Option<FlowKey> {
+    // one that already closed has lost its local port
+    if read::<u8>(sk, SKC_STATE)? == TCP_CLOSE {
+        return None;
+    }
+    record_tcp_socket(sk)
+}
+
 // sys/kernel/tracing/events/sock/inet_sock_set_state/format
 const TP_OLDSTATE: usize = 16;
 const TP_NEWSTATE: usize = 20;
@@ -114,6 +130,7 @@ const TP_DADDR: usize = 36;
 const TP_SADDR_V6: usize = 40;
 const TP_DADDR_V6: usize = 56;
 
+const TCP_CLOSE: u8 = 7;
 const TCP_SYN_SENT: i32 = 2;
 const TCP_LISTEN: i32 = 10;
 

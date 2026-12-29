@@ -181,10 +181,15 @@ impl GeoDb {
 
     pub fn refresh(self: &Arc<Self>) {
         let geo = Arc::clone(self);
-        std::thread::spawn(move || geo.load());
+        std::thread::spawn(move || geo.load(false));
+    }
+    
+    pub fn check_for_updates(self: &Arc<Self>) {
+        let geo = Arc::clone(self);
+        std::thread::spawn(move || geo.load(true));
     }
 
-    fn load(&self) {
+    fn load(&self, check_now: bool) {
         let _queue = self.loading.lock().unwrap_or_else(PoisonError::into_inner);
         let (mode, imported) = {
             let mut settings = self.settings.lock().unwrap();
@@ -195,10 +200,11 @@ impl GeoDb {
             (settings.mode, settings.imported.clone())
         };
 
+        let max_age = |age| if check_now { Duration::ZERO } else { age };
         let loaded = match mode {
             GeoMode::Off => return,
-            GeoMode::Free => self.fetch_all(&FREE_DATABASES, DAY),
-            GeoMode::DbIp => self.fetch_all(&DBIP_DATABASES, MONTH),
+            GeoMode::Free => self.fetch_all(&FREE_DATABASES, max_age(DAY)),
+            GeoMode::DbIp => self.fetch_all(&DBIP_DATABASES, max_age(MONTH)),
             GeoMode::Imported => imported
                 .iter()
                 .map(|path| (path.display().to_string(), self.import(path)))
@@ -257,17 +263,18 @@ impl GeoDb {
 
     fn fetch(&self, name: &str, file: &str, max_age: Duration) -> Result<Database> {
         let path = self.cache_dir.join(format!("{name}.mmdb"));
-        if is_younger_than(&path, max_age)
-            && let Ok(database) = Database::map(&path)
-        {
-            return Ok(database);
+        let cached = Database::map(&path);
+        if cached.is_ok() && is_younger_than(&path, max_age) {
+            return cached;
         }
-        match download(&format!("{RELEASES}/{file}"))
-            .and_then(|bytes| save(&path, &bytes))
-        {
-            Ok(()) => Database::map(&path),
-            Err(e) => Database::map(&path).map_err(|_| e),
-        }
+        let newer_than = cached.is_ok().then_some(path.as_path());
+        let update = || {
+            if let Some(bytes) = download(&format!("{RELEASES}/{file}"), newer_than)? {
+                save(&path, &bytes)?;
+            }
+            Database::map(&path)
+        };
+        update().or_else(|e| cached.map_err(|_| e))
     }
 
     fn import(&self, original: &Path) -> Result<Database> {
@@ -526,19 +533,24 @@ fn is_country_code(text: &str) -> bool {
     text.len() == 2 && text.bytes().all(|byte| byte.is_ascii_uppercase())
 }
 
-fn download(url: &str) -> Result<Vec<u8>> {
-    let output = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "30"])
-        .args(["--speed-limit", "1024", "--speed-time", "60", url])
-        .output()
-        .context("failed to spawn curl")?;
+fn download(url: &str, newer_than: Option<&Path>) -> Result<Option<Vec<u8>>> {
+    let mut curl = Command::new("curl");
+    curl.args(["-fsSL", "--connect-timeout", "30"]);
+    curl.args(["--speed-limit", "1024", "--speed-time", "60", url]);
+    if let Some(path) = newer_than {
+        curl.arg("--time-cond").arg(path);
+    }
+    let output = curl.output().context("failed to spawn curl")?;
     ensure!(
         output.status.success(),
         "curl exited with {}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     );
-    decompress(output.stdout)
+    if newer_than.is_some() && output.stdout.is_empty() {
+        return Ok(None);
+    }
+    decompress(output.stdout).map(Some)
 }
 
 /// for gzipped files

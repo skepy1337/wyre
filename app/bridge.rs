@@ -371,7 +371,7 @@ impl ffi::WyreModel {
     }
 
     fn refresh_geo(self: Pin<&mut Self>) {
-        self.rust().geo.refresh();
+        self.rust().geo.check_for_updates();
     }
 
     fn import_database(mut self: Pin<&mut Self>, file: &QUrl) {

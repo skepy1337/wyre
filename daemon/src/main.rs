@@ -12,6 +12,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 const KPROBES: &[(&str, &str)] = &[
     ("tcp_connect", "tcp_connect"),
+    ("tcp_accept_exit", "inet_csk_accept"),
     ("tcp_sendmsg_enter", "tcp_sendmsg_locked"),
     ("tcp_sendmsg_exit", "tcp_sendmsg_locked"),
     ("tcp_recvmsg_enter", "tcp_recvmsg"),
